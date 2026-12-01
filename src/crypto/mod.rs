@@ -11,8 +11,7 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use hkdf::Hkdf;
-use rand::RngCore;
-use rand::rngs::OsRng;
+use rand::{Rng, TryRng, rngs::SysRng};
 use sha2::Sha256;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -97,7 +96,7 @@ pub fn normalize_repo_path(rel_path: &str) -> String {
 impl RepoMasterKey {
     pub fn generate() -> Self {
         let mut raw = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut raw);
+        rand::rng().fill_bytes(&mut raw);
         Self(raw)
     }
 
@@ -205,7 +204,7 @@ impl MasterSeed {
 
 pub fn generate_salt() -> [u8; SALT_LEN] {
     let mut salt = [0u8; SALT_LEN];
-    OsRng.fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
     salt
 }
 
@@ -276,7 +275,7 @@ pub fn seal_convergent_chunk(
     let aad = format!("vellum-v1|chunk|{norm_path}");
     let ct = cipher
         .encrypt(
-            XNonce::from_slice(&nonce_bytes),
+            (&nonce_bytes).into(),
             Payload {
                 msg: chunk_plaintext,
                 aad: aad.as_bytes(),
@@ -316,7 +315,7 @@ pub fn open_convergent_chunk(
     let plaintext = Zeroizing::new(
         cipher
             .decrypt(
-                XNonce::from_slice(&nonce_bytes),
+                (&nonce_bytes).into(),
                 Payload {
                     msg: &blob[XNONCE_LEN..],
                     aad: aad.as_bytes(),
@@ -348,10 +347,12 @@ pub fn aead_encrypt(key: &[u8; KEY_LEN], aad: &[u8], plaintext: &[u8]) -> Result
     let cipher = XChaCha20Poly1305::new_from_slice(key)
         .map_err(|_| anyhow!("invalid XChaCha20-Poly1305 key"))?;
     let mut nonce_bytes = [0u8; XNONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    SysRng
+        .try_fill_bytes(&mut nonce_bytes)
+        .map_err(|e| anyhow!("OS CSPRNG failure: {e}"))?;
     let ct = cipher
         .encrypt(
-            XNonce::from_slice(&nonce_bytes),
+            (&nonce_bytes).into(),
             Payload {
                 msg: plaintext,
                 aad,
@@ -371,9 +372,11 @@ pub fn aead_decrypt(key: &[u8; KEY_LEN], aad: &[u8], blob: &[u8]) -> Result<Zero
     }
     let cipher = XChaCha20Poly1305::new_from_slice(key)
         .map_err(|_| anyhow!("invalid XChaCha20-Poly1305 key"))?;
+    let nonce = XNonce::try_from(&blob[..XNONCE_LEN])
+        .map_err(|_| anyhow!("invalid XChaCha20-Poly1305 nonce"))?;
     let pt = cipher
         .decrypt(
-            XNonce::from_slice(&blob[..XNONCE_LEN]),
+            &nonce,
             Payload {
                 msg: &blob[XNONCE_LEN..],
                 aad,
