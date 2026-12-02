@@ -20,22 +20,9 @@ pub fn export_key(path: &Path, data: &[u8]) -> Result<()> {
     write_new_key(path, data).with_context(|| format!("failed to export key to {}", path.display()))
 }
 
-#[cfg(unix)]
-pub fn write_plaintext(path: &Path, data: &[u8]) -> Result<()> {
-    write_atomic(path, data)
-}
-
-#[cfg(windows)]
 pub fn write_plaintext(path: &Path, data: &[u8]) -> Result<()> {
     write_private_windows(path, data, true)
         .with_context(|| format!("failed to publish plaintext to {}", path.display()))
-}
-
-#[cfg(not(any(unix, windows)))]
-pub fn write_plaintext(_path: &Path, _data: &[u8]) -> Result<()> {
-    Err(anyhow!(
-        "secure plaintext file output is unavailable on this platform"
-    ))
 }
 
 fn parent(path: &Path) -> &Path {
@@ -44,29 +31,10 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-#[cfg(unix)]
-fn write_new_key(path: &Path, data: &[u8]) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let mut staged = tempfile::NamedTempFile::new_in(parent(path))?;
-    staged
-        .as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    if staged.as_file().metadata()?.permissions().mode() & 0o777 != 0o600 {
-        return Err(anyhow!("unable to establish owner-only key permissions"));
-    }
-    staged.write_all(data)?;
-    staged.as_file().sync_all()?;
-    staged.persist_noclobber(path)?;
-    Ok(())
-}
-
-#[cfg(windows)]
 fn write_new_key(path: &Path, data: &[u8]) -> Result<()> {
     write_private_windows(path, data, false)
 }
 
-#[cfg(windows)]
 fn write_private_windows(path: &Path, data: &[u8], replace: bool) -> Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -134,9 +102,4 @@ try {
     }
     write_result?;
     Ok(())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn write_new_key(_path: &Path, _data: &[u8]) -> Result<()> {
-    Err(anyhow!("secure key export is unavailable on this platform"))
 }

@@ -118,14 +118,6 @@ fn cli_key_export_and_external_audit_checkpoint() -> Result<()> {
         .output()?;
     assert!(!repeat.status.success());
     assert!(std::fs::read(&target)? == original_key);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            std::fs::metadata(&target)?.permissions().mode() & 0o777,
-            0o600
-        );
-    }
 
     let clean = || {
         vellum()

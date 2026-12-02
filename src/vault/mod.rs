@@ -658,35 +658,12 @@ fn enforce_vault_file_if_present(path: &Path) -> Result<()> {
     }
 }
 
-#[cfg(windows)]
 fn prepare_vault_directory(path: &Path) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
     enforce_windows_acl(path, true, false, true)
         .context("use a dedicated owner-only vault directory")
-}
-
-#[cfg(not(windows))]
-fn prepare_vault_directory(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    let builder = {
-        use std::os::unix::fs::DirBuilderExt;
-        let mut builder = builder;
-        builder.mode(0o700);
-        builder
-    };
-    match builder.create(path) {
-        Ok(()) => enforce_owner_only_acl(path, true),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            owner_only_acl(path, true, false).context("use a dedicated owner-only vault directory")
-        }
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// Apply and verify owner-only filesystem access for a vault object.
@@ -706,37 +683,11 @@ fn owner_only_acl(path: &Path, is_dir: bool, modify: bool) -> Result<()> {
         ));
     }
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = if is_dir { 0o700 } else { 0o600 };
-        if modify && metadata.permissions().mode() & 0o777 != mode {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-                .with_context(|| format!("failed to set mode {:o} on {}", mode, path.display()))?;
-        }
-        let applied = std::fs::metadata(path)?.permissions().mode() & 0o777;
-        if applied != mode {
-            return Err(anyhow!(
-                "effective Unix mode {:o} != expected {:o} on {}",
-                applied,
-                mode,
-                path.display()
-            ));
-        }
-    }
-
-    #[cfg(windows)]
     enforce_windows_acl(path, is_dir, modify, false)?;
-
-    #[cfg(not(any(unix, windows)))]
-    return Err(anyhow!(
-        "vault ACL enforcement is unavailable on this platform"
-    ));
 
     Ok(())
 }
 
-#[cfg(windows)]
 fn enforce_windows_acl(path: &Path, is_dir: bool, modify: bool, create: bool) -> Result<()> {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
